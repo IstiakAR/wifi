@@ -298,12 +298,12 @@ export function ListView({ wifiOn, initialNetworks = [] }) {
     const connectToWifi = async (bssid, ssid, net) => {
         pauseAutoRefresh();
         setConnectionAttemptActive(true);
+        setConnectingBssid(bssid);
         let waitingForPassword = false;
         try {
             if (refreshInFlightRef.current) {
                 await refreshInFlightRef.current.catch(() => {});
             }
-            setConnectingBssid(bssid);
             await invoke("connect_known", { ssid });
             await refreshNetworks({ rescan: false });
         } catch (err) {
@@ -465,10 +465,10 @@ export function ListView({ wifiOn, initialNetworks = [] }) {
                         try {
                             pauseAutoRefresh();
                             setConnectionAttemptActive(true);
+                            setConnectingBssid(passwordDialog.bssid);
                             if (refreshInFlightRef.current) {
                                 await refreshInFlightRef.current.catch(() => {});
                             }
-                            setConnectingBssid(passwordDialog.bssid);
                             await invoke("connect_new", { ssid: passwordDialog.ssid, password });
                             closePasswordDialog();
                             await refreshNetworks({ rescan: false });

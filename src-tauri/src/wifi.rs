@@ -191,7 +191,7 @@ pub fn setup_boot_scan() -> Result<(), String> {
         \n\
         [Service]\n\
         Type=oneshot\n\
-        ExecStart=/bin/sh -c 'if [ \"$(nmcli -t -f WIFI radio)\" = \"enabled\" ]; then nmcli device wifi list --rescan yes; fi'\n\
+        ExecStart=/bin/sh -c \"if [ \\\"$(nmcli -t -f WIFI radio)\\\" = \\\"enabled\\\" ]; then nmcli device wifi list --rescan yes; fi\"\n\
         RemainAfterExit=yes\n\
         \n\
         [Install]\n\
