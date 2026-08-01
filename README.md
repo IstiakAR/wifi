@@ -4,7 +4,41 @@ A desktop WiFi manager for Linux using `nmcli`.
 
 ## Downloads
 
-Pre-built executables are available in [Releases](https://github.com/IstiakAR/wifi/releases). Download the latest release for your architecture and run it directly.
+Pre-built executables are available in [Releases](https://github.com/IstiakAR/wifi/releases).
+
+
+Choose the package that matches your distribution:
+
+| Distribution | Package |
+|--------------|---------|
+| Debian / Ubuntu | `wifi_*.deb` |
+| Fedora / RHEL | `wifi-*.rpm` |
+| Arch Linux | `wifi` |
+| Any Linux (fallback) | `wifi-x86_64.AppImage` |
+
+### Dependencies
+
+Before running the binary, install the required runtime libraries:
+
+- `gtk3`
+- `webkit2gtk-4.1`
+
+Examples:
+
+**Arch Linux**
+```bash
+sudo pacman -S gtk3 webkit2gtk-4.1
+```
+
+**Fedora**
+```bash
+sudo dnf install gtk3 webkit2gtk4.1
+```
+
+**Ubuntu/Debian**
+```bash
+sudo apt install libgtk-3-0 libwebkit2gtk-4.1-0
+```
 
 ## Building from Source
 
@@ -27,4 +61,3 @@ The executable will be in `src-tauri/target/release/`.
 npm install
 npm run tauri:dev
 ```
-
