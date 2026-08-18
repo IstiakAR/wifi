@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { invoke } from "@tauri-apps/api/core";
-import { loadCachedNetworks, computeStartupNetworks } from "./cache";
+import { loadCachedNetworks, computeStartupNetworks, parseWarmScan } from "./cache";
 
 function Root() {
   const [wifiOn, setWifiOn] = useState(true);
@@ -12,15 +12,17 @@ function Root() {
     let cancelled = false;
 
     (async () => {
-      if (!localStorage.getItem("wifi:bootServiceInstalled")) {
+      if (!localStorage.getItem("wifi:bootServiceInstalled:v2")) {
         try {
           await invoke("setup_boot_scan");
-          localStorage.setItem("wifi:bootServiceInstalled", "1");
+          localStorage.setItem("wifi:bootServiceInstalled:v2", "1");
         } catch {
           // systemd not available – non-critical
         }
       }
     })();
+
+    let warmApplied = false;
 
     (async () => {
       const [activeSsid, cachedNetworks, actuallyOn] = await Promise.all([
@@ -31,7 +33,20 @@ function Root() {
 
       if (cancelled) return;
       setWifiOn(actuallyOn);
-      setInitialNetworks(computeStartupNetworks({ cachedNetworks, activeSsid }));
+      if (!warmApplied) {
+        setInitialNetworks(computeStartupNetworks({ cachedNetworks, activeSsid }));
+      }
+    })();
+
+    (async () => {
+      const warmOutput = await invoke("scan_networks_warm").catch(() => null);
+      if (cancelled) return;
+      const warmNetworks = parseWarmScan(warmOutput);
+      if (warmNetworks.length < 3) return;
+      warmApplied = true;
+      setInitialNetworks((current) =>
+        current.length === 0 || warmNetworks.length >= current.length ? warmNetworks : current
+      );
     })();
 
     return () => { cancelled = true; };

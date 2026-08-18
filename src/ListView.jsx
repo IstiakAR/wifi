@@ -7,6 +7,7 @@ import { loadCachedNetworks as loadCachedNetworksFromStorage, saveCachedNetworks
 
 const SCAN_TIMEOUT_MS = 15000;
 const AUTO_REFRESH_INTERVAL_MS = 15000;
+const FIRST_REFRESH_DELAY_MS = 10000;
 
 const scanWithTimeout = (rescan = true) =>
     new Promise((resolve, reject) => {
@@ -164,6 +165,16 @@ export function ListView({ wifiOn, initialNetworks = [] }) {
     const [knownNetworks, setKnownNetworks] = useState(new Set());
     const knownNetworksRef = useRef(knownNetworks);
     const [connectionAttemptActive, setConnectionAttemptActive] = useState(false);
+    const [searchQuery, setSearchQuery] = useState("");
+
+    const scanAppliedRef = useRef(false);
+    const refreshQueuedRef = useRef(null);
+
+    useEffect(() => {
+        if (scanAppliedRef.current) return;
+        if (!Array.isArray(initialNetworks) || initialNetworks.length === 0) return;
+        setNetworks(sortNetworks(initialNetworks, knownNetworksRef.current));
+    }, [initialNetworks]);
 
     const refreshInFlightRef = useRef(null);
     const autoRefreshTimerRef = useRef(null);
@@ -176,7 +187,7 @@ export function ListView({ wifiOn, initialNetworks = [] }) {
         }
     };
 
-    const scheduleAutoRefresh = () => {
+    const scheduleAutoRefresh = (delay = AUTO_REFRESH_INTERVAL_MS) => {
         clearAutoRefreshTimer();
         if (!wifiOn || autoRefreshPausedRef.current) return;
 
@@ -184,7 +195,7 @@ export function ListView({ wifiOn, initialNetworks = [] }) {
             refreshNetworks().finally(() => {
                 scheduleAutoRefresh();
             });
-        }, AUTO_REFRESH_INTERVAL_MS);
+        }, delay);
     };
 
     const pauseAutoRefresh = () => {
@@ -209,6 +220,7 @@ export function ListView({ wifiOn, initialNetworks = [] }) {
 
     const refreshNetworks = async ({ rescan = true } = {}) => {
         if (refreshInFlightRef.current) {
+            refreshQueuedRef.current = { rescan };
             return refreshInFlightRef.current;
         }
 
@@ -221,6 +233,7 @@ export function ListView({ wifiOn, initialNetworks = [] }) {
             const filtered = parsed.filter((net) => !isUnknownSsid(net.ssid))
             if (filtered.length > 0) {
                 const sorted = sortNetworks(filtered, knownNetworksRef.current);
+                scanAppliedRef.current = true;
                 setNetworks(sorted);
                 saveCachedNetworks(sorted);
             }
@@ -235,6 +248,11 @@ export function ListView({ wifiOn, initialNetworks = [] }) {
         } finally {
             refreshInFlightRef.current = null;
             setRefreshing(false);
+            if (refreshQueuedRef.current) {
+                const queued = refreshQueuedRef.current;
+                refreshQueuedRef.current = null;
+                refreshNetworks(queued);
+            }
         }
     };
 
@@ -251,14 +269,12 @@ export function ListView({ wifiOn, initialNetworks = [] }) {
 
         setNetworks((current) => {
             if (current.length > 0) return current;
-            const cached = loadCachedNetworksFromStorage();
+            const cached = loadCachedNetworksFromStorage().map((net) => ({ ...net, active: false }));
             return sortNetworks(cached, knownNetworks);
         });
 
         loadKnownNetworks();
-        refreshNetworks({ rescan: true }).finally(() => {
-            scheduleAutoRefresh();
-        });
+        scheduleAutoRefresh(FIRST_REFRESH_DELAY_MS);
 
         return () => {
             clearAutoRefreshTimer();
@@ -274,6 +290,18 @@ export function ListView({ wifiOn, initialNetworks = [] }) {
     }, [knownNetworks]);
 
     const networkCount = useMemo(() => networks.length, [networks]);
+
+    const visibleNetworks = useMemo(() => {
+        const q = searchQuery.trim().toLowerCase();
+        if (!q) return networks;
+        const qCompact = q.replace(/[:\-]/g, "");
+        return networks.filter((net) => {
+            const ssid = String(net.ssid || "").toLowerCase();
+            const bssid = String(net.bssid || "").toLowerCase();
+            const bssidCompact = bssid.replace(/[:\-]/g, "");
+            return ssid.includes(q) || bssid.includes(q) || bssidCompact.includes(qCompact);
+        });
+    }, [networks, searchQuery]);
 
     const toggleNetworkDetails = (bssid) => {
         setExpandedBssid((currentBssid) => (currentBssid === bssid ? "" : bssid));
@@ -295,17 +323,24 @@ export function ListView({ wifiOn, initialNetworks = [] }) {
         setPasswordDialog({ open: true, ssid: net.ssid, bssid: net.bssid, error: false });
     };
 
+    const markConnected = (ssid) => {
+        setNetworks((current) => current.map((net) => ({ ...net, active: net.ssid === ssid })));
+    };
+
+    const markDisconnected = (ssid) => {
+        setNetworks((current) => current.map((net) => (net.ssid === ssid ? { ...net, active: false } : net)));
+    };
+
     const connectToWifi = async (bssid, ssid, net) => {
         pauseAutoRefresh();
         setConnectionAttemptActive(true);
         setConnectingBssid(bssid);
         let waitingForPassword = false;
         try {
-            if (refreshInFlightRef.current) {
-                await refreshInFlightRef.current.catch(() => {});
-            }
             await invoke("connect_known", { ssid });
-            await refreshNetworks({ rescan: false });
+            setConnectingBssid("");
+            markConnected(ssid);
+            refreshNetworks({ rescan: false }).finally(() => scheduleAutoRefresh());
         } catch (err) {
             waitingForPassword = true;
             openPasswordDialog(net);
@@ -321,13 +356,28 @@ export function ListView({ wifiOn, initialNetworks = [] }) {
     return (
         <div className="main-container">
             <div className="TextRow">
-                <span>Available Networks{networkCount ? ` (${networkCount})` : ""}:</span>
-                <button className="Refresh" onClick={() => refreshNetworks({ rescan: true })} disabled={refreshing || !wifiOn || connectionAttemptActive}>
+                <span>Available Networks{networkCount ? ` (${visibleNetworks.length})` : ""}:</span>
+                <button className="Refresh" onClick={() => refreshNetworks({ rescan: true }).finally(() => scheduleAutoRefresh())} disabled={refreshing || !wifiOn || connectionAttemptActive}>
                     {refreshing ? "Refreshing..." : "Refresh"}
                 </button>
             </div>
 
             {!wifiOn && <div className="error-text">WiFi is off.</div>}
+
+            <div className="search-bar">
+                <input
+                    className="search-input"
+                    type="text"
+                    value={searchQuery}
+                    placeholder="Search by SSID or BSSID"
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                />
+                {searchQuery && (
+                    <button className="search-clear" onClick={() => setSearchQuery("")} aria-label="Clear search">
+                        ×
+                    </button>
+                )}
+            </div>
 
             <div className="ListView">
                 {refreshing && networks.length === 0 && (
@@ -338,7 +388,7 @@ export function ListView({ wifiOn, initialNetworks = [] }) {
                     </div>
                 )}
 
-                {networks.map((net) => (
+                {visibleNetworks.map((net) => (
                     <div className="ListRow" key={`${net.bssid}-${net.ssid}`}>
                         <div className={`upper-row ${expandedBssid === net.bssid ? "expanded" : ""}`} onClick={async ()=>{
                                 if (!net.active) {
@@ -369,7 +419,9 @@ export function ListView({ wifiOn, initialNetworks = [] }) {
                                             try {
                                                 setDisconnectingBssid(net.bssid);
                                                 await invoke("disconnect_wifi", { ssid: net.ssid });
-                                                    await refreshNetworks({ rescan: false });
+                                                setDisconnectingBssid("");
+                                                markDisconnected(net.ssid);
+                                                refreshNetworks({ rescan: false }).finally(() => scheduleAutoRefresh());
                                             } catch (e) {
                                                 setError(e?.message || String(e));
                                             } finally {
@@ -466,14 +518,13 @@ export function ListView({ wifiOn, initialNetworks = [] }) {
                             pauseAutoRefresh();
                             setConnectionAttemptActive(true);
                             setConnectingBssid(passwordDialog.bssid);
-                            if (refreshInFlightRef.current) {
-                                await refreshInFlightRef.current.catch(() => {});
-                            }
                             await invoke("connect_new", { ssid: passwordDialog.ssid, password });
                             closePasswordDialog();
-                            await refreshNetworks({ rescan: false });
+                            setConnectingBssid("");
+                            markConnected(passwordDialog.ssid);
                             setConnectionAttemptActive(false);
                             resumeAutoRefresh();
+                            refreshNetworks({ rescan: false }).finally(() => scheduleAutoRefresh());
                         } catch (err) {
                             setPasswordDialog((current) => ({ ...current, error: true }));
                         } finally {
@@ -486,6 +537,14 @@ export function ListView({ wifiOn, initialNetworks = [] }) {
                     <div className="ListRow">
                         <div className="upper-row">
                             <span>No networks found.</span>
+                        </div>
+                    </div>
+                )}
+
+                {!refreshing && networks.length > 0 && visibleNetworks.length === 0 && (
+                    <div className="ListRow">
+                        <div className="upper-row">
+                            <span>No matching networks.</span>
                         </div>
                     </div>
                 )}

@@ -13,6 +13,13 @@ async fn scan_networks(rescan: Option<bool>) -> Result<String, String> {
 }
 
 #[command]
+async fn scan_networks_warm() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(scan_wifi_networks_warm)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[command]
 async fn scan_saved_networks() -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(scan_known_networks)
         .await
@@ -99,6 +106,7 @@ pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             scan_networks,
+            scan_networks_warm,
             scan_saved_networks,
             active_wifi_connection,
             wifi_on,

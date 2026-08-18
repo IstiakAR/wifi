@@ -3,6 +3,14 @@ use std::process::Command;
 use std::str;
 
 pub fn scan_wifi_networks(rescan: bool) -> Result<String, String> {
+    scan_wifi_networks_mode(if rescan { "yes" } else { "no" })
+}
+
+pub fn scan_wifi_networks_warm() -> Result<String, String> {
+    scan_wifi_networks_mode("auto")
+}
+
+fn scan_wifi_networks_mode(mode: &str) -> Result<String, String> {
     let output = Command::new("nmcli")
         .args([
             "-t",
@@ -12,11 +20,10 @@ pub fn scan_wifi_networks(rescan: bool) -> Result<String, String> {
             "wifi",
             "list",
             "--rescan",
-            if rescan { "yes" } else { "no" },
+            mode,
         ])
         .output()
         .map_err(|e| e.to_string())?;
-
 
     if output.status.success() {
         let stdout = str::from_utf8(&output.stdout).map_err(|e| e.to_string())?;
@@ -59,7 +66,7 @@ pub fn get_active_wifi_connection() -> Option<String> {
         let name = parts.next()?.trim();
         let connection_type = parts.next()?.trim();
 
-        if connection_type == "wifi" {
+        if connection_type.contains("wireless") {
             return Some(name.to_string());
         }
     }
@@ -184,6 +191,23 @@ pub fn setup_boot_scan() -> Result<(), String> {
     let dir = std::path::PathBuf::from(&home).join(".config/systemd/user");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 
+    let script = dir.join("wifi-refresh.sh");
+    let script_contents = "#!/bin/sh\n\
+        if [ \"$(nmcli -t -f WIFI radio)\" != \"enabled\" ]; then\n\
+        \texit 0\n\
+        fi\n\
+        \n\
+        for i in $(seq 1 120); do\n\
+        \ts=$(nmcli -t -f DEVICE,TYPE,STATE device | grep ':wifi:' | cut -d: -f3)\n\
+        \tif [ -n \"$s\" ] && [ \"$s\" != \"connecting\" ]; then\n\
+        \t\tbreak\n\
+        \tfi\n\
+        \tsleep 0.5\n\
+        done\n\
+        \n\
+        nmcli device wifi list --rescan yes\n";
+    std::fs::write(&script, script_contents).map_err(|e| e.to_string())?;
+
     let service = dir.join("wifi-refresh.service");
     let contents = "[Unit]\n\
         Description=Pre-scan WiFi networks for faster app startup\n\
@@ -191,7 +215,7 @@ pub fn setup_boot_scan() -> Result<(), String> {
         \n\
         [Service]\n\
         Type=oneshot\n\
-        ExecStart=/bin/sh -c \"if [ \\\"$(nmcli -t -f WIFI radio)\\\" = \\\"enabled\\\" ]; then nmcli device wifi list --rescan yes; fi\"\n\
+        ExecStart=/bin/sh %h/.config/systemd/user/wifi-refresh.sh\n\
         RemainAfterExit=yes\n\
         \n\
         [Install]\n\

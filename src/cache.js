@@ -21,22 +21,89 @@ export const saveCachedNetworks = (networks) => {
 
 export const computeStartupNetworks = ({ cachedNetworks, activeSsid }) => {
   const activeValue = String(activeSsid || "").trim();
-  if (activeValue) {
-    return [
-      {
-        active: true,
-        bssid: `active:${activeValue}`,
-        ssid: activeValue,
-        rate: "",
-        rateLevel: 4,
-        signal: "",
-        security: "",
-      },
-    ];
+  const base = Array.isArray(cachedNetworks) ? cachedNetworks : [];
+
+  if (!activeValue) {
+    return base.map((net) => ({ ...net, active: false }));
   }
 
-  return (Array.isArray(cachedNetworks) ? cachedNetworks : []).map((net) => ({
+  const normalized = base.map((net) => ({
     ...net,
-    active: false,
+    active: net.ssid === activeValue,
   }));
+
+  if (!normalized.some((net) => net.active)) {
+    normalized.unshift({
+      active: true,
+      bssid: `active:${activeValue}`,
+      ssid: activeValue,
+      rate: "",
+      rateLevel: 4,
+      signal: "",
+      security: "",
+    });
+  }
+
+  return normalized;
+};
+
+const parseSignalValue = (signal) => {
+  const match = String(signal || "").match(/\d+(?:\.\d+)?/);
+  return match ? Number(match[0]) : 0;
+};
+
+const getWifiStrengthLevel = (signal) => {
+  const strength = parseSignalValue(signal);
+  if (strength > 80) return 4;
+  if (strength > 55) return 3;
+  if (strength > 30) return 2;
+  return 1;
+};
+
+export const parseWarmScan = (output) => {
+  if (!output) return [];
+
+  const parseFields = (line) => {
+    const fields = [];
+    let current = "";
+
+    for (let index = 0; index < line.length; index += 1) {
+      const char = line[index];
+
+      if (char === "\\" && index + 1 < line.length) {
+        current += line[index + 1];
+        index += 1;
+        continue;
+      }
+
+      if (char === ":") {
+        fields.push(current);
+        current = "";
+        continue;
+      }
+
+      current += char;
+    }
+
+    fields.push(current);
+    return fields;
+  };
+
+  return output
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [inUse = "", bssid = "", ssid = "Unknown", rate = "", signal = "", security = "Open"] = parseFields(line);
+      return {
+        active: inUse.startsWith("*"),
+        bssid,
+        ssid,
+        rate,
+        rateLevel: getWifiStrengthLevel(signal),
+        signal,
+        security: security || "Open",
+      };
+    })
+    .filter((net) => String(net.ssid || "").trim().length > 0);
 };
