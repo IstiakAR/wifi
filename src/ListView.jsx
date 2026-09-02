@@ -137,7 +137,7 @@ const parseScanOutput = (output) => {
         return fields;
     };
 
-    return output.split("\n").map((line) => line.trim()).filter(Boolean).map((line) => {
+    const all = output.split("\n").map((line) => line.trim()).filter(Boolean).map((line) => {
         const [inUse = "", bssid = "", ssid = "Unknown", rate = "", signal = "", security = "Open"] = parseFields(line);
 
         return {
@@ -150,6 +150,17 @@ const parseScanOutput = (output) => {
             security: security || "Open",
         };
     });
+
+    const deduped = new Map();
+    for (const net of all) {
+        const key = net.ssid;
+        const existing = deduped.get(key);
+        if (!existing || (net.active && !existing.active) || (!existing.active && parseSignalValue(net.signal) > parseSignalValue(existing.signal))) {
+            deduped.set(key, net);
+        }
+    }
+
+    return Array.from(deduped.values());
 };
 
 export function ListView({ wifiOn, initialNetworks = [] }) {
@@ -323,12 +334,12 @@ export function ListView({ wifiOn, initialNetworks = [] }) {
         setPasswordDialog({ open: true, ssid: net.ssid, bssid: net.bssid, error: false });
     };
 
-    const markConnected = (ssid) => {
-        setNetworks((current) => current.map((net) => ({ ...net, active: net.ssid === ssid })));
+    const markConnected = (ssid, bssid) => {
+        setNetworks((current) => current.map((net) => ({ ...net, active: net.ssid === ssid && (!bssid || net.bssid === bssid) })));
     };
 
-    const markDisconnected = (ssid) => {
-        setNetworks((current) => current.map((net) => (net.ssid === ssid ? { ...net, active: false } : net)));
+    const markDisconnected = (ssid, bssid) => {
+        setNetworks((current) => current.map((net) => (net.ssid === ssid && (!bssid || net.bssid === bssid) ? { ...net, active: false } : net)));
     };
 
     const connectToWifi = async (bssid, ssid, net) => {
@@ -339,7 +350,7 @@ export function ListView({ wifiOn, initialNetworks = [] }) {
         try {
             await invoke("connect_known", { ssid });
             setConnectingBssid("");
-            markConnected(ssid);
+            markConnected(ssid, bssid);
             refreshNetworks({ rescan: false }).finally(() => scheduleAutoRefresh());
         } catch (err) {
             waitingForPassword = true;
@@ -420,7 +431,7 @@ export function ListView({ wifiOn, initialNetworks = [] }) {
                                                 setDisconnectingBssid(net.bssid);
                                                 await invoke("disconnect_wifi", { ssid: net.ssid });
                                                 setDisconnectingBssid("");
-                                                markDisconnected(net.ssid);
+                                                markDisconnected(net.ssid, net.bssid);
                                                 refreshNetworks({ rescan: false }).finally(() => scheduleAutoRefresh());
                                             } catch (e) {
                                                 setError(e?.message || String(e));
@@ -521,7 +532,7 @@ export function ListView({ wifiOn, initialNetworks = [] }) {
                             await invoke("connect_new", { ssid: passwordDialog.ssid, password });
                             closePasswordDialog();
                             setConnectingBssid("");
-                            markConnected(passwordDialog.ssid);
+                            markConnected(passwordDialog.ssid, passwordDialog.bssid);
                             setConnectionAttemptActive(false);
                             resumeAutoRefresh();
                             refreshNetworks({ rescan: false }).finally(() => scheduleAutoRefresh());

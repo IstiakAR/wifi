@@ -5,7 +5,16 @@ export const loadCachedNetworks = () => {
     const cached = localStorage.getItem(NETWORK_CACHE_KEY);
     if (!cached) return [];
     const parsed = JSON.parse(cached);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    const deduped = new Map();
+    for (const net of parsed) {
+      const key = net.ssid;
+      const existing = deduped.get(key);
+      if (!existing || (net.active && !existing.active)) {
+        deduped.set(key, net);
+      }
+    }
+    return Array.from(deduped.values());
   } catch {
     return [];
   }
@@ -89,7 +98,7 @@ export const parseWarmScan = (output) => {
     return fields;
   };
 
-  return output
+  const all = output
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean)
@@ -106,4 +115,15 @@ export const parseWarmScan = (output) => {
       };
     })
     .filter((net) => String(net.ssid || "").trim().length > 0);
+
+  const deduped = new Map();
+  for (const net of all) {
+    const key = net.ssid;
+    const existing = deduped.get(key);
+    if (!existing || (net.active && !existing.active)) {
+      deduped.set(key, net);
+    }
+  }
+
+  return Array.from(deduped.values());
 };
