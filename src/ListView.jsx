@@ -36,6 +36,21 @@ const isUnknownSsid = (ssid) => {
     return !value
 }
 
+const PASSWORD_ERROR_PATTERNS = [
+    "secrets were required",
+    "secrets required",
+    "no secrets",
+    "password",
+    "802-1x",
+    "psk",
+];
+
+const isPasswordError = (message) => {
+    const value = String(message || "").toLowerCase();
+    if (!value) return false;
+    return PASSWORD_ERROR_PATTERNS.some((pattern) => value.includes(pattern));
+}
+
 const parseKnownNetworks = (output) => {
     const known = new Set();
     output.split("\n").forEach((line) => {
@@ -172,7 +187,7 @@ export function ListView({ wifiOn, initialNetworks = [] }) {
     const [connectingBssid, setConnectingBssid] = useState("");
     const [disconnectingBssid, setDisconnectingBssid] = useState("");
     const [forgettingBssid, setForgettingBssid] = useState("");
-    const [passwordDialog, setPasswordDialog] = useState({ open: false, ssid: "", bssid: "", error: false });
+    const [passwordDialog, setPasswordDialog] = useState({ open: false, ssid: "", bssid: "", errorMessage: "" });
     const [knownNetworks, setKnownNetworks] = useState(new Set());
     const knownNetworksRef = useRef(knownNetworks);
     const [connectionAttemptActive, setConnectionAttemptActive] = useState(false);
@@ -319,7 +334,7 @@ export function ListView({ wifiOn, initialNetworks = [] }) {
     };
 
     const closePasswordDialog = () => {
-        setPasswordDialog({ open: false, ssid: "", bssid: "", error: false });
+        setPasswordDialog({ open: false, ssid: "", bssid: "", errorMessage: "" });
     };
 
     const cancelPasswordDialog = () => {
@@ -331,7 +346,7 @@ export function ListView({ wifiOn, initialNetworks = [] }) {
     };
 
     const openPasswordDialog = (net) => {
-        setPasswordDialog({ open: true, ssid: net.ssid, bssid: net.bssid, error: false });
+        setPasswordDialog({ open: true, ssid: net.ssid, bssid: net.bssid, errorMessage: "" });
     };
 
     const markConnected = (ssid, bssid) => {
@@ -347,14 +362,26 @@ export function ListView({ wifiOn, initialNetworks = [] }) {
         setConnectionAttemptActive(true);
         setConnectingBssid(bssid);
         let waitingForPassword = false;
+        const isKnownNetwork = knownNetworksRef.current.has(String(ssid || "").trim().toLowerCase());
         try {
-            await invoke("connect_known", { ssid });
+            // `connect_known` only works for saved connection profiles.
+            // Unknown SSIDs need `device wifi connect`, which creates the profile.
+            if (isKnownNetwork) {
+                await invoke("connect_known", { ssid });
+            } else {
+                await invoke("connect_new", { ssid, password: null });
+            }
             setConnectingBssid("");
             markConnected(ssid, bssid);
             refreshNetworks({ rescan: false }).finally(() => scheduleAutoRefresh());
         } catch (err) {
-            waitingForPassword = true;
-            openPasswordDialog(net);
+            const message = err?.message || String(err);
+            if (isPasswordError(message)) {
+                waitingForPassword = true;
+                openPasswordDialog(net);
+            } else {
+                setError(message);
+            }
         } finally {
             setConnectingBssid("");
             if (!waitingForPassword) {
@@ -374,6 +401,7 @@ export function ListView({ wifiOn, initialNetworks = [] }) {
             </div>
 
             {!wifiOn && <div className="error-text">WiFi is off.</div>}
+            {error && <div className="error-text">{error}</div>}
 
             <div className="search-bar">
                 <input
@@ -521,7 +549,7 @@ export function ListView({ wifiOn, initialNetworks = [] }) {
                 <PasswordDialog
                     open={passwordDialog.open}
                     ssid={passwordDialog.ssid}
-                    error={passwordDialog.error}
+                    errorMessage={passwordDialog.errorMessage}
                     submitting={connectingBssid === passwordDialog.bssid}
                     onCancel={cancelPasswordDialog}
                     onSubmit={async (password) => {
@@ -529,6 +557,7 @@ export function ListView({ wifiOn, initialNetworks = [] }) {
                             pauseAutoRefresh();
                             setConnectionAttemptActive(true);
                             setConnectingBssid(passwordDialog.bssid);
+                            setPasswordDialog((current) => ({ ...current, errorMessage: "" }));
                             await invoke("connect_new", { ssid: passwordDialog.ssid, password });
                             closePasswordDialog();
                             setConnectingBssid("");
@@ -537,7 +566,9 @@ export function ListView({ wifiOn, initialNetworks = [] }) {
                             resumeAutoRefresh();
                             refreshNetworks({ rescan: false }).finally(() => scheduleAutoRefresh());
                         } catch (err) {
-                            setPasswordDialog((current) => ({ ...current, error: true }));
+                            const message = err?.message || String(err);
+                            const feedback = isPasswordError(message) ? "Incorrect password" : message;
+                            setPasswordDialog((current) => ({ ...current, errorMessage: feedback }));
                         } finally {
                             setConnectingBssid("");
                         }

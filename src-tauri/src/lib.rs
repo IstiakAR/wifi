@@ -2,6 +2,7 @@
 mod wifi;
 
 use tauri::command;
+use tauri::Manager;
 use wifi::*;
 
 #[command]
@@ -103,7 +104,21 @@ async fn update_password(ssid: String, password: String) -> Result<String, Strin
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+
+    // Ensure only one instance runs and bring the existing window forward.
+    #[cfg(desktop)]
+    {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }));
+    }
+
+    builder
         .invoke_handler(tauri::generate_handler![
             scan_networks,
             scan_networks_warm,
